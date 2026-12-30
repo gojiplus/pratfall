@@ -1,0 +1,131 @@
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from pratfall import Reporter
+
+
+def test_guard_decorator_emits_links_and_reraises():
+    buf = io.StringIO()
+    reporter = Reporter("gojiplus/demo", "demo", version="1.2.3", stream=buf)
+
+    @reporter.guard
+    def boom(x):
+        reporter.crumb("start", n=x, secret_path=f"{Path.home()}/private.csv")
+        raise ValueError(f"bad token sk-secret1234567890abcdef at {Path.home()}/x.csv")
+
+    with pytest.raises(ValueError, match="bad token"):
+        boom(42)
+
+    out = buf.getvalue()
+    assert "[demo] Unexpected ValueError occurred." in out
+    assert "https://github.com/gojiplus/demo/issues?q=" in out
+    assert "https://github.com/gojiplus/demo/issues/new?" in out
+    assert str(Path.home()) not in out
+    assert "sk-secret" not in out
+
+    report = reporter.last_report
+    assert report is not None
+    assert report.exc_type == "ValueError"
+    assert report.version == "1.2.3"
+    assert len(report.breadcrumbs) == 1
+    assert report.breadcrumbs[0]["context"]["n"] == 42
+    assert str(Path.home()) not in report.breadcrumbs[0]["context"]["secret_path"]
+
+
+def test_guard_context_manager_and_ignore_exceptions():
+    buf = io.StringIO()
+    reporter = Reporter(
+        "gojiplus/demo",
+        "demo",
+        ignore_exceptions=(KeyboardInterrupt, KeyError),
+        stream=buf,
+    )
+
+    with pytest.raises(KeyError):
+        with reporter.guard():
+            raise KeyError("ignored")
+
+    assert buf.getvalue() == ""
+    assert reporter.last_report is None
+
+
+def test_issue_url_respects_max_length_on_huge_report():
+    reporter = Reporter("gojiplus/demo", "demo", version="0.1.0", max_crumbs=50)
+    for i in range(50):
+        reporter.crumb(f"step_{i}", note="x" * 180)
+
+    def recurse(depth):
+        if depth == 0:
+            raise RuntimeError("deep failure")
+        return recurse(depth - 1)
+
+    try:
+        recurse(60)
+    except RuntimeError as exc:
+        report = reporter.build_report(exc)
+
+    url = report.issue_url(max_url_length=7500)
+    assert len(url) <= 7500
+    assert url.startswith("https://github.com/gojiplus/demo/issues/new?")
+
+
+def test_save_bundle_md_and_json(tmp_path):
+    reporter = Reporter("gojiplus/demo", "demo", version="0.1.0")
+    reporter.crumb("load", rows=100)
+    try:
+        1 / 0
+    except ZeroDivisionError as exc:
+        report = reporter.build_report(exc)
+
+    md_path = report.save_bundle(tmp_path / "report.md", fmt="md")
+    json_path = report.save_bundle(tmp_path / "report.json", fmt="json")
+
+    assert "ZeroDivisionError" in md_path.read_text(encoding="utf-8")
+    parsed = json.loads(json_path.read_text(encoding="utf-8"))
+    assert parsed["exc_type"] == "ZeroDivisionError"
+    assert parsed["package"] == "demo"
+    assert len(parsed["fingerprint"]) == 64
+
+
+def test_review_consultative_open_and_cancel():
+    reporter = Reporter("gojiplus/demo", "demo", version="0.1.0")
+    reporter.crumb("step1", n=10)
+    try:
+        1 / 0
+    except ZeroDivisionError as exc:
+        report = reporter.build_report(exc)
+
+    opened_urls = []
+    buf = io.StringIO()
+    status = report.review(
+        stream=buf,
+        input_fn=lambda _: "o",
+        open_fn=opened_urls.append,
+    )
+    assert status == "opened"
+    assert len(opened_urls) == 1
+    assert opened_urls[0].startswith("https://github.com/gojiplus/demo/issues/new?")
+    assert "PRATFALL REPORT PREVIEW" in buf.getvalue()
+
+    buf2 = io.StringIO()
+    assert report.review(stream=buf2, input_fn=lambda _: "q") == "cancelled"
+
+
+def test_review_print_and_url_length_from_edited_body():
+    reporter = Reporter("gojiplus/demo", "demo", version="0.1.0")
+    try:
+        1 / 0
+    except ZeroDivisionError as exc:
+        report = reporter.build_report(exc)
+
+    huge_edited = "User note with /Users/alice/secret.csv\n" + ("a" * 12000)
+    url = report.issue_url_from_body(huge_edited, max_url_length=7500)
+    assert len(url) <= 7500
+    assert "alice" not in url
+
+    buf = io.StringIO()
+    assert report.review(stream=buf, input_fn=lambda _: "p") == "printed"
+    assert "GitHub Issue URL:" in buf.getvalue()
