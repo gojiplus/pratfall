@@ -3,7 +3,7 @@ name = "pratfall"
 version = "0.1.0"
 description = "Zero-dependency, privacy-safe GitHub Issue crash reports with structural data context for Python packages"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
@@ -14,11 +14,10 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Bug Tracking",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -28,10 +27,16 @@ dependencies = []
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
-    "ruff>=0.8.0",
+    "ruff>=0.14.0",
+    "pyright>=1.1.390",
+    "pydoclint>=0.5",
     "black>=24.0.0",
     "isort>=5.13.0",
     "flake8>=7.0.0",
+]
+test = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
 ]
 
 [project.urls]
@@ -41,7 +46,7 @@ Issues = "https://github.com/gojiplus/pratfall/issues"
 Documentation = "https://github.com/gojiplus/pratfall#readme"
 
 [build-system]
-requires = ["uv_build>=0.6.0,<1.0"]
+requires = ["uv_build>=0.12.5,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -50,13 +55,20 @@ module-root = ""
 
 [tool.pytest.ini_options]
 minversion = "8"
+log_level = "INFO"
+xfail_strict = true
+filterwarnings = ["error"]
 testpaths = ["tests"]
 python_files = "test_*.py"
 addopts = "-ra --strict-config --strict-markers"
 
+[tool.pyright]
+include = ["pratfall", "tests"]
+typeCheckingMode = "standard"
+
 [tool.black]
 line-length = 88
-target-version = ["py311"]
+target-version = ["py312"]
 
 [tool.isort]
 profile = "black"
@@ -64,4 +76,9 @@ line_length = 88
 
 [tool.ruff]
 line-length = 88
-target-version = "py311"
+target-version = "py312"
+
+[tool.preen]
+link_ignore = [
+    'github\.com/gojiplus/demo/',
+]

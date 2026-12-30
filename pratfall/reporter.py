@@ -44,9 +44,7 @@ COMMON_DATA_DEPS: tuple[str, ...] = (
 def _safe_pkg_version(pkg: str) -> str:
     try:
         return metadata.version(pkg)
-    except metadata.PackageNotFoundError:
-        return "unknown"
-    except Exception:
+    except (metadata.PackageNotFoundError, OSError, ValueError):
         return "unknown"
 
 
@@ -59,6 +57,10 @@ def _installed_common_deps(
         if ver != "unknown":
             found[pkg] = ver
     return found
+
+
+def _utc_now_iso() -> str:
+    return datetime.datetime.now(datetime.UTC).isoformat().replace("+00:00", "Z")
 
 
 @dataclass(frozen=True)
@@ -78,11 +80,7 @@ class CrashReport:
     fingerprint: str
     traceback_text: str
     breadcrumbs: list[dict[str, Any]] = field(default_factory=list)
-    timestamp: str = field(
-        default_factory=lambda: datetime.datetime.now(datetime.timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    timestamp: str = field(default_factory=_utc_now_iso)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dict (compatible with Worker/D1 transport)."""
@@ -272,7 +270,7 @@ class CrashReport:
     ) -> str:
         """Consultatively preview, optionally edit, and approve a bug report.
 
-        Returns one of: 'opened', 'printed', 'saved', 'cancelled', or 'non_interactive'.
+        Returns one of: 'opened', 'printed', 'saved', 'canceled', or 'non_interactive'.
         """
         out = stream if stream is not None else sys.stderr
         if input_fn is None and not sys.stdin.isatty():
@@ -325,7 +323,7 @@ class CrashReport:
                 saved.write_text(scrub(body), encoding="utf-8")
                 print(f"Saved report to: {saved}", file=out)
                 return "saved"
-            return "cancelled"
+            return "canceled"
 
 
 class Reporter:
@@ -368,9 +366,7 @@ class Reporter:
         """Record a lightweight breadcrumb step with scrubbed/profiled metadata."""
         entry: dict[str, Any] = {
             "step": scrub(step),
-            "ts": datetime.datetime.now(datetime.timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z"),
+            "ts": _utc_now_iso(),
         }
         if context:
             safe_ctx: dict[str, Any] = {}

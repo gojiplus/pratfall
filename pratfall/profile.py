@@ -16,7 +16,7 @@ from .scrub import scrub
 def _safe_int(val: Any) -> int | None:
     try:
         return int(val)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -42,8 +42,8 @@ def _profile_dataframe(obj: Any, max_cols: int = 20) -> dict[str, Any]:
                     cnt_int = _safe_int(cnt)
                     if cnt_int and cnt_int > 0 and len(na_counts) < max_cols:
                         na_counts[str(col)] = cnt_int
-        except Exception:
-            pass
+        except (AttributeError, KeyError, TypeError, ValueError):
+            na_counts = {}
 
     out: dict[str, Any] = {
         "type": f"{type(obj).__module__}.{type(obj).__qualname__}",
@@ -72,16 +72,14 @@ def _profile_ndarray(obj: Any) -> dict[str, Any]:
             flat = obj.ravel()
             n_nan = 0
             n_inf = 0
-            if "float" in dtype_str:
-                # Inspect up to 100k elements via Python-safe reduction if available
-                if hasattr(flat, "__iter__") and size <= 100_000:
-                    vals = [float(v) for v in flat]
-                    n_nan = sum(math.isnan(v) for v in vals)
-                    n_inf = sum(math.isinf(v) for v in vals)
+            if "float" in dtype_str and hasattr(flat, "__iter__") and size <= 100_000:
+                vals = [float(v) for v in flat]
+                n_nan = sum(math.isnan(v) for v in vals)
+                n_inf = sum(math.isinf(v) for v in vals)
             out["has_nan"] = n_nan > 0
             out["has_inf"] = n_inf > 0
-    except Exception:
-        pass
+    except (AttributeError, TypeError, ValueError):
+        return out
     return out
 
 

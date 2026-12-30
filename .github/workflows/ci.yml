@@ -4,20 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: uv sync --group dev
-      - run: uv run black --check pratfall tests
-      - run: uv run isort --check pratfall tests
-      - run: uv run flake8 --max-line-length=88 pratfall tests
-      - run: uv run pytest -v
+  ci:
+    uses: gojiplus/py-canon/.github/workflows/reusable-ci.yml@v1
+    with:
+      wheel-import: pratfall
+      python-versions: '["3.12", "3.13", "3.14"]'
+      coverage-floor: 80
+      run-preen: true
