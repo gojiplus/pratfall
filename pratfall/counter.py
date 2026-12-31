@@ -12,6 +12,7 @@ from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import FrameType
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -27,6 +28,13 @@ _ERRORS = {
     "OSError",
     "RuntimeError",
 }
+
+
+def frame_module(frame: FrameType) -> str:
+    name = frame.f_globals.get("__name__", "")
+    if name == "__main__":
+        return getattr(frame.f_globals.get("__spec__"), "name", name)
+    return name
 
 
 class CrashCounter:
@@ -134,7 +142,7 @@ class CrashCounter:
         internal = False
         operation = "other"
         for frame, _ in traceback.walk_tb(exc.__traceback__):
-            module = frame.f_globals.get("__name__", "")
+            module = frame_module(frame)
             internal = module == self.module or module.startswith(self.module + ".")
             if internal and frame.f_code.co_name in self.operations:
                 operation = frame.f_code.co_name

@@ -280,3 +280,46 @@ def test_nested_failure_caught_by_package_is_not_counted(transport):
     with reporter.guard():
         fail(reporter)
     transport.assert_not_called()
+
+
+def test_suspended_generator_does_not_suppress_other_calls(transport):
+    reporter = configured()
+
+    def generate():
+        with reporter.guard():
+            yield 1
+
+    source = generate()
+    assert next(source) == 1
+    try:
+        fail(reporter)
+        assert reporter.last_report is not None
+    finally:
+        source.close()
+
+
+def test_nested_generator_resumes_in_another_context(transport):
+    reporter = configured()
+    reporter.crash_reporting("always")
+    guarded_fit = reporter.guard(fit)
+
+    def generate():
+        with reporter.guard():
+            yield 1
+            guarded_fit()
+
+    source = generate()
+    assert Context().run(next, source) == 1
+    with pytest.raises(RuntimeError):
+        Context().run(next, source)
+    transport.assert_called_once()
+
+
+def test_module_entry_point(transport, monkeypatch):
+    from importlib.machinery import ModuleSpec
+
+    reporter = configured(only_internal_frames=True)
+    monkeypatch.setitem(globals(), "__spec__", ModuleSpec(__name__ + ".__main__", None))
+    monkeypatch.setitem(globals(), "__name__", "__main__")
+    fail(reporter)
+    assert reporter.crash_reporting()["preview"] is not None

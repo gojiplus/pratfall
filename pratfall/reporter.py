@@ -16,15 +16,15 @@ import urllib.parse
 import webbrowser
 from collections import deque
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager, contextmanager, suppress
-from contextvars import ContextVar
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path, PureWindowsPath
 from subprocess import run as run_editor
+from types import TracebackType
 from typing import Any, ParamSpec, TypeVar, overload
 
-from .counter import CrashCounter
+from .counter import CrashCounter, frame_module
 from .profile import profile as profile_value
 from .repository import discover_repo
 from .scrub import scrub, truncate_traceback
@@ -444,9 +444,43 @@ def _clean_context(value: Any, depth: int = 0) -> Any:
     return _clean_context(profile_value(value), depth + 1)
 
 
-@dataclass
-class _GuardScope:
-    active: bool = True
+class _Guard(AbstractContextManager[None]):
+    """Track active callers by identity without retaining frames or local data."""
+
+    def __init__(self, reporter: Reporter):
+        self.reporter = reporter
+        self.key: int | None = None
+
+    def __enter__(self) -> None:
+        if self.key is not None:
+            raise RuntimeError("Use a fresh reporter.guard() for each with block")
+        if hasattr(sys, "_getframe"):
+            self.key = id(sys._getframe(1))
+            active = self.reporter._active
+            active[self.key] = active.get(self.key, 0) + 1
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        active = self.reporter._active
+        if self.key is not None:
+            active[self.key] -= 1
+            if not active[self.key]:
+                del active[self.key]
+        if exc is None:
+            return
+        # A suspended generator can share a context with unrelated calls.
+        # Defer only to a guard that can actually catch this exception.
+        if active and hasattr(sys, "_getframe"):
+            caller = sys._getframe(1)
+            while caller is not None:
+                if id(caller) in active:
+                    return
+                caller = caller.f_back
+        self.reporter._handle_exception(exc)
 
 
 class Reporter:
@@ -481,9 +515,7 @@ class Reporter:
             if counter_url
             else None
         )
-        self._scope: ContextVar[_GuardScope | None] = ContextVar(
-            "guard_scope", default=None
-        )
+        self._active: dict[int, int] = {}
         self.pkg = pkg
         self.version = version or _safe_pkg_version(pkg)
         self.deps = tuple(deps)
@@ -518,7 +550,7 @@ class Reporter:
     def _is_internal_exception(self, exc: BaseException) -> bool:
         origin = ""
         for frame, _ in traceback.walk_tb(exc.__traceback__):
-            origin = frame.f_globals.get("__name__", "")
+            origin = frame_module(frame)
         return origin == self.module or origin.startswith(self.module + ".")
 
     def _environment(self) -> dict[str, Any]:
@@ -636,33 +668,11 @@ class Reporter:
     def guard(self, fn: Callable[P, R] | None = None) -> Any:
         """Use as `@reporter.guard` or `with reporter.guard():` to emit a bug link."""
         if fn is None:
-            return self._guard()
+            return _Guard(self)
 
         @functools.wraps(fn)
         def _wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
-            with self._guard():
+            with _Guard(self):
                 return fn(*args, **kwargs)
 
         return _wrapped
-
-    @contextmanager
-    def _guard(self):
-        # Only the outer guard sees the complete traceback and knows whether
-        # an inner failure was caught by the package.
-        parent = self._scope.get()
-        if parent is not None and parent.active:
-            yield
-            return
-        scope = _GuardScope()
-        token = self._scope.set(scope)
-        try:
-            yield
-        except BaseException as exc:
-            self._handle_exception(exc)
-            raise
-        finally:
-            # A generator may resume in another context, where resetting the
-            # original ContextVar token would mask the user's exception.
-            scope.active = False
-            with suppress(ValueError):
-                self._scope.reset(token)
