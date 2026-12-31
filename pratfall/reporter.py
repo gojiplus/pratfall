@@ -232,9 +232,9 @@ class _Report:
         opener = open_fn if open_fn is not None else webbrowser.open
         labels = self._default_labels() if labels is None else tuple(labels)
         body = self._full_markdown()
+        url = self.issue_url(labels=labels)
 
         while True:
-            url = self.issue_url_from_body(body, labels=labels)
             query = urllib.parse.urlsplit(url).query
             draft = urllib.parse.parse_qs(query, keep_blank_values=True)["body"][0]
             print(self.render_preview(body=draft), file=out)
@@ -265,15 +265,20 @@ class _Report:
                     tmp_path = Path(tmp.name)
                 try:
                     # POSIX shell parsing strips backslashes from Windows paths.
-                    if PureWindowsPath(cmd).is_absolute() or Path(cmd).is_file():
+                    if Path(cmd).is_file():
                         args = [cmd]
+                    elif PureWindowsPath(cmd).is_absolute():
+                        args = [arg.strip('"') for arg in shlex.split(cmd, posix=False)]
                     else:
                         args = shlex.split(cmd)
                     result = subprocess.run([*args, str(tmp_path)], check=False)
                     if result.returncode:
                         print("Editor failed. Draft unchanged.", file=out)
                         continue
-                    body = scrub(tmp_path.read_text(encoding="utf-8"))
+                    edited = scrub(tmp_path.read_text(encoding="utf-8"))
+                    if edited != body:
+                        body = edited
+                        url = self.issue_url_from_body(body, labels=labels)
                 except (OSError, ValueError) as exc:
                     print(f"Could not edit report: {exc}", file=out)
                 finally:

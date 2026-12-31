@@ -144,6 +144,10 @@ def test_review_keeps_full_traceback_on_disk(tmp_path, monkeypatch):
         ValueError("X" * 5000 + "middle" + "Y" * 8000)
     )
     assert report.review(input_fn=lambda _: "s", stream=io.StringIO()) == "saved"
+    urls = []
+    report.review(input_fn=lambda _: "o", open_fn=urls.append, stream=io.StringIO())
+    assert urls == [report.issue_url()]
+    assert "YYYYYYYY" in urls[0]
     (saved,) = tmp_path.glob("*.md")
     assert report.traceback_text in saved.read_text()
     assert report.traceback_text in report.save_bundle("bundle.md").read_text()
@@ -163,18 +167,21 @@ def test_crash_review_respects_labels_and_keeps_message_out_of_title():
     assert "Jane" not in report.issue_url_from_body("Edited")
 
 
-def test_windows_editor_path(monkeypatch):
+@pytest.mark.parametrize("flags", ["", " --wait"])
+def test_windows_editor_path(monkeypatch, flags):
     from subprocess import CompletedProcess
 
     editor = r"C:\Windows\notepad.exe"
     calls = []
 
     def run(args, **kwargs):
-        calls.append(args[0])
+        calls.append(args[:-1])
         return CompletedProcess(args, 0)
 
     monkeypatch.setattr("pratfall.reporter.subprocess.run", run)
     report = Reporter("org/demo", "demo").build_report(ValueError("bad"))
     actions = iter(["e", "q"])
-    report.review(editor=editor, input_fn=lambda _: next(actions), stream=io.StringIO())
-    assert calls == [editor]
+    report.review(
+        editor=editor + flags, input_fn=lambda _: next(actions), stream=io.StringIO()
+    )
+    assert calls == [[editor, *flags.split()]]
