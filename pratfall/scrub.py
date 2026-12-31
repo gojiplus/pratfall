@@ -32,7 +32,10 @@ def scrub(text: str) -> str:
     if not text:
         return text
 
-    home = str(Path.home())
+    try:
+        home = str(Path.home())
+    except RuntimeError:
+        home = ""
     cleaned = text.replace(home, "~") if home else text
 
     for pattern, replacement in _HOME_DIR_PATTERNS:

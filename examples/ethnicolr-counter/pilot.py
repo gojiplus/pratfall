@@ -140,7 +140,9 @@ def main():
         print("Synthetic crashes only. Destination: http://127.0.0.1:8793/v1/ethnicolr")
         print("Each choice exercises one crash. Session consent expires on exit.")
         while True:
-            choice = input("[o]nce, [s]ession, [n]ext crash, [d]isable, [q]uit: ")
+            choice = input(
+                "[o] once, [s] session, [n] next crash, [d] disable, [q] quit: "
+            )
             if choice not in ("o", "s", "n", "d"):
                 break
             mode = {"o": "once", "s": "session", "n": None, "d": "off"}[choice]

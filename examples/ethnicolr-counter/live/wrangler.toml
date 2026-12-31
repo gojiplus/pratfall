@@ -1,5 +1,5 @@
 name = "ethnicolr-crashes"
-main = "worker.mjs"
+main = "../../../scripts/worker/worker.mjs"
 compatibility_date = "2025-04-01"
 workers_dev = false
 preview_urls = false
@@ -8,6 +8,9 @@ preview_urls = false
 enabled = false
 
 [vars]
+PACKAGE = "ethnicolr"
+VERSIONS = ["2.2.0"]
+OPERATIONS = ["estimate_census_full_name", "estimate_census_surname", "estimate_florida_voter_full_name", "estimate_florida_voter_surname", "estimate_north_carolina_voter_full_name", "estimate_voter_file_full_name", "estimate_wikipedia_full_name", "estimate_wikipedia_origin", "estimate_wikipedia_surname", "lookup_census_first_name", "lookup_census_surname", "other"]
 PAUSED = "false"
 
 [triggers]
