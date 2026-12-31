@@ -1,0 +1,6 @@
+.wrangler/
+.devrun/
+node_modules/
+deploy.toml
+counts.csv
+counts.json

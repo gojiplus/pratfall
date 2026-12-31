@@ -1,0 +1,24 @@
+name = "ethnicolr-crashes"
+main = "worker.mjs"
+compatibility_date = "2025-04-01"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+PAUSED = "false"
+
+[triggers]
+crons = ["15 2 * * *"]
+
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "214220"
+simple = { limit = 30, period = 60 }
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ethnicolr-counts"
+database_id = "00000000-0000-0000-0000-000000000002"
