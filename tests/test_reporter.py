@@ -136,3 +136,119 @@ def test_review_print_and_url_length_from_edited_body():
     buf = io.StringIO()
     assert report.review(stream=buf, input_fn=lambda _: "p") == "printed"
     assert "GitHub Issue URL:" in buf.getvalue()
+
+
+def test_review_keeps_full_traceback_on_disk(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = Reporter("org/demo", "demo").build_report(
+        ValueError("X" * 5000 + "middle" + "Y" * 8000)
+    )
+    assert report.review(input_fn=lambda _: "s", stream=io.StringIO()) == "saved"
+    urls = []
+    report.review(input_fn=lambda _: "o", open_fn=urls.append, stream=io.StringIO())
+    assert urls == [report.issue_url()]
+    assert "YYYYYYYY" in urls[0]
+    (saved,) = tmp_path.glob("*.md")
+    assert report.traceback_text in saved.read_text()
+    assert report.traceback_text in report.save_bundle("bundle.md").read_text()
+
+
+def test_crash_review_respects_labels_and_keeps_message_out_of_title():
+    from urllib.parse import parse_qs, urlsplit
+
+    report = Reporter("org/demo", "demo", labels=["crash"]).build_report(
+        ValueError("patient Jane Doe")
+    )
+    opened = []
+    report.review(input_fn=lambda _: "o", open_fn=opened.append, stream=io.StringIO())
+    query = parse_qs(urlsplit(opened[0]).query)
+    assert query["labels"] == ["crash"]
+    assert query["title"] == ["Crash: ValueError"]
+    assert "Jane" not in report.issue_url_from_body("Edited")
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ("", []),
+        (" --wait", ["--wait"]),
+        (' --cmd="set ft=markdown"', ["--cmd=set ft=markdown"]),
+    ],
+)
+def test_windows_editor_path(monkeypatch, flags, expected):
+    from subprocess import CompletedProcess
+
+    editor = r"C:\Users\O'Brien\notepad.exe"
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args[:-1])
+        return CompletedProcess(args, 0)
+
+    monkeypatch.setattr("pratfall.reporter.run_editor", run)
+    report = Reporter("org/demo", "demo").build_report(ValueError("bad"))
+    actions = iter(["e", "q"])
+    report.review(
+        editor=editor + flags, input_fn=lambda _: next(actions), stream=io.StringIO()
+    )
+    assert calls == [[editor, *expected]]
+
+
+def test_review_large_dependency_list():
+    from dataclasses import replace
+
+    report = Reporter("org/demo", "demo").build_report(RuntimeError("failure"))
+    report = replace(report, deps={f"package{i}": "1.2.3" for i in range(250)})
+    urls = []
+    report.review(input_fn=lambda _: "o", open_fn=urls.append, stream=io.StringIO())
+    assert len(urls[0]) <= 7500
+
+
+def test_unchanged_editor_preserves_windows_line_endings(monkeypatch):
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr(
+        "pratfall.reporter.run_editor",
+        lambda args, **kwargs: CompletedProcess(args, 0),
+    )
+    report = Reporter("org/demo", "demo").build_report(
+        RuntimeError("start\r\n" + "x" * 9000 + "end")
+    )
+    actions = iter(["e", "o"])
+    urls = []
+    report.review(
+        editor="editor",
+        input_fn=lambda _: next(actions),
+        open_fn=urls.append,
+        stream=io.StringIO(),
+    )
+    assert urls == [report.issue_url()]
+
+
+def test_oversized_labels_do_not_mask_crash():
+    reporter = Reporter("org/demo", "demo", labels=["a" * 8000], stream=io.StringIO())
+    reporter.crumb("keep_this_step")
+    with pytest.raises(RuntimeError, match="original"), reporter.guard():
+        raise RuntimeError("original")
+    report = reporter.last_report
+    assert report is not None
+    assert len(report.issue_url()) <= 7500
+    assert "keep_this_step" in report.issue_url()
+    assert report.review(input_fn=lambda _: "q") == "canceled"
+
+
+def test_guard_preserves_unprintable_exception():
+    class BrokenError(Exception):
+        def __str__(self):
+            raise AttributeError("broken formatter")
+
+    reporter = Reporter("org/demo", "demo")
+    with pytest.raises(BrokenError), reporter.guard():
+        raise BrokenError()
+
+
+def test_long_labels_do_not_displace_report():
+    report = Reporter("org/demo", "demo", labels=["a" * 7000]).build_report(
+        RuntimeError("failure")
+    )
+    assert "z" * 1000 in report.issue_url_from_body("z" * 1000)

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+- Require Python 3.13 or later to match the shared package standard.
+- Added `Reporter.feedback(message)` for reviewing, saving, or sharing unexpected results without an exception.
+- Scrub nested breadcrumb metadata and show the GitHub draft before opening it.
+- Keep exception messages out of issue titles, preserve configured crash labels during review, and save the full traceback locally.
+- Support editor arguments and preserve Windows editor paths.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

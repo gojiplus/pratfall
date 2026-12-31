@@ -1,9 +1,9 @@
 [project]
 name = "pratfall"
-version = "0.1.0"
-description = "Zero-dependency, privacy-safe GitHub Issue crash reports with structural data context for Python packages"
+version = "0.2.0"
+description = "Zero-dependency GitHub crash reports and user feedback for Python packages"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
@@ -15,7 +15,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Bug Tracking",
@@ -40,7 +39,7 @@ test = [
 ]
 docs = [
     "sphinx>=8",
-    "py-canon @ git+https://github.com/gojiplus/py-canon@v1 ; python_version >= '3.13'",
+    "py-canon @ git+https://github.com/gojiplus/py-canon@v1",
     "furo",
     "myst-parser",
     "sphinx-copybutton",
@@ -50,7 +49,7 @@ docs = [
 Homepage = "https://github.com/gojiplus/pratfall"
 Repository = "https://github.com/gojiplus/pratfall"
 Issues = "https://github.com/gojiplus/pratfall/issues"
-Documentation = "https://gojiplus.github.io/pratfall/"
+Documentation = "https://github.com/gojiplus/pratfall#readme"
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.14"]
@@ -75,7 +74,7 @@ typeCheckingMode = "standard"
 
 [tool.black]
 line-length = 88
-target-version = ["py312"]
+target-version = ["py313"]
 
 [tool.isort]
 profile = "black"
@@ -83,10 +82,4 @@ line_length = 88
 
 [tool.ruff]
 line-length = 88
-target-version = "py312"
-
-[tool.preen]
-link_ignore = [
-    'github\.com/gojiplus/demo/',
-    'gojiplus\.github\.io/pratfall/',
-]
+target-version = "py313"

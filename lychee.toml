@@ -1,0 +1,5 @@
+# Synthetic repositories used in examples and URL tests.
+exclude = [
+    'github\.com/gojiplus/(demo|my_pkg)/',
+    'github\.com/org/demo/',
+]
