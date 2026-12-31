@@ -9,7 +9,6 @@ import json
 import os
 import platform
 import shlex
-import subprocess
 import sys
 import tempfile
 import traceback
@@ -21,6 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path, PureWindowsPath
+from subprocess import run as run_editor
 from typing import Any, ParamSpec, TypeVar
 
 from .profile import profile as profile_value
@@ -197,6 +197,12 @@ class _Report:
         if len(url) <= max_url_length:
             return url
 
+        # Metadata should never crowd out the report itself.
+        if len(urllib.parse.quote_plus(label_str)) > max_url_length // 2:
+            return self.issue_url_from_body(
+                body, labels=(), max_url_length=max_url_length
+            )
+
         # Trim body smoothly to stay under URL limit
         lo, hi = 0, len(cleaned_body)
         suffix = "\n\n*(Truncated to fit GitHub URL limit.)*\n"
@@ -282,7 +288,7 @@ class _Report:
                         args = list(lexer)
                     else:
                         args = shlex.split(cmd)
-                    result = subprocess.run([*args, str(tmp_path)], check=False)
+                    result = run_editor([*args, str(tmp_path)], check=False)
                     if result.returncode:
                         print("Editor failed. Draft unchanged.", file=out)
                         continue
@@ -560,7 +566,7 @@ class Reporter:
         # Reporting failures must never replace the exception being diagnosed.
         try:
             self.emit(self.build_report(exc))
-        except (ValueError, OSError):
+        except Exception:  # noqa: BLE001 - a broken formatter can raise any error
             return
 
     def guard(self, fn: Callable[P, R] | None = None) -> Any:

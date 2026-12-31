@@ -185,7 +185,7 @@ def test_windows_editor_path(monkeypatch, flags, expected):
         calls.append(args[:-1])
         return CompletedProcess(args, 0)
 
-    monkeypatch.setattr("pratfall.reporter.subprocess.run", run)
+    monkeypatch.setattr("pratfall.reporter.run_editor", run)
     report = Reporter("org/demo", "demo").build_report(ValueError("bad"))
     actions = iter(["e", "q"])
     report.review(
@@ -208,7 +208,7 @@ def test_unchanged_editor_preserves_windows_line_endings(monkeypatch):
     from subprocess import CompletedProcess
 
     monkeypatch.setattr(
-        "pratfall.reporter.subprocess.run",
+        "pratfall.reporter.run_editor",
         lambda args, **kwargs: CompletedProcess(args, 0),
     )
     report = Reporter("org/demo", "demo").build_report(
@@ -233,3 +233,20 @@ def test_oversized_labels_do_not_mask_crash():
     assert report is not None
     assert len(report.issue_url()) <= 7500
     assert report.review(input_fn=lambda _: "q") == "canceled"
+
+
+def test_guard_preserves_unprintable_exception():
+    class BrokenError(Exception):
+        def __str__(self):
+            raise AttributeError("broken formatter")
+
+    reporter = Reporter("org/demo", "demo")
+    with pytest.raises(BrokenError), reporter.guard():
+        raise BrokenError()
+
+
+def test_long_labels_do_not_displace_report():
+    report = Reporter("org/demo", "demo", labels=["a" * 7000]).build_report(
+        RuntimeError("failure")
+    )
+    assert "z" * 1000 in report.issue_url_from_body("z" * 1000)

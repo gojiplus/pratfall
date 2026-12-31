@@ -45,7 +45,7 @@ def test_edit_before_open(monkeypatch):
         path.write_text("New observation /Users/alice/input.csv")
         return type("Result", (), {"returncode": 0})()
 
-    monkeypatch.setattr("pratfall.reporter.subprocess.run", edit)
+    monkeypatch.setattr("pratfall.reporter.run_editor", edit)
     reporter = Reporter("org/demo", "demo", labels=["crash"])
     reporter.feedback("private detail")
     (url,) = opened
