@@ -136,3 +136,45 @@ def test_review_print_and_url_length_from_edited_body():
     buf = io.StringIO()
     assert report.review(stream=buf, input_fn=lambda _: "p") == "printed"
     assert "GitHub Issue URL:" in buf.getvalue()
+
+
+def test_review_keeps_full_traceback_on_disk(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = Reporter("org/demo", "demo").build_report(
+        ValueError("X" * 5000 + "middle" + "Y" * 8000)
+    )
+    assert report.review(input_fn=lambda _: "s", stream=io.StringIO()) == "saved"
+    (saved,) = tmp_path.glob("*.md")
+    assert report.traceback_text in saved.read_text()
+    assert report.traceback_text in report.save_bundle("bundle.md").read_text()
+
+
+def test_crash_review_respects_labels_and_keeps_message_out_of_title():
+    from urllib.parse import parse_qs, urlsplit
+
+    report = Reporter("org/demo", "demo", labels=["crash"]).build_report(
+        ValueError("patient Jane Doe")
+    )
+    opened = []
+    report.review(input_fn=lambda _: "o", open_fn=opened.append, stream=io.StringIO())
+    query = parse_qs(urlsplit(opened[0]).query)
+    assert query["labels"] == ["crash"]
+    assert query["title"] == ["Crash: ValueError"]
+    assert "Jane" not in report.issue_url_from_body("Edited")
+
+
+def test_windows_editor_path(monkeypatch):
+    from subprocess import CompletedProcess
+
+    editor = r"C:\Windows\notepad.exe"
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args[0])
+        return CompletedProcess(args, 0)
+
+    monkeypatch.setattr("pratfall.reporter.subprocess.run", run)
+    report = Reporter("org/demo", "demo").build_report(ValueError("bad"))
+    actions = iter(["e", "q"])
+    report.review(editor=editor, input_fn=lambda _: next(actions), stream=io.StringIO())
+    assert calls == [editor]

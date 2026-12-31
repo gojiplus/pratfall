@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ParamSpec, TypeVar
 
 from .profile import profile as profile_value
@@ -80,7 +80,10 @@ class _Report:
     timestamp: str = field(default_factory=_utc_now_iso, kw_only=True)
 
     def _default_labels(self) -> tuple[str, ...]:
-        return ("bug",)
+        return ()
+
+    def _full_markdown(self) -> str:
+        return self.to_markdown()
 
     def _title(self) -> str:
         raise NotImplementedError
@@ -158,7 +161,7 @@ class _Report:
                 json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8"
             )
         else:
-            target.write_text(self.to_markdown(max_tb_chars=12000), encoding="utf-8")
+            target.write_text(self._full_markdown(), encoding="utf-8")
         return target
 
     def render_preview(self, *, body: str | None = None) -> str:
@@ -228,7 +231,7 @@ class _Report:
         ask = input_fn if input_fn is not None else input
         opener = open_fn if open_fn is not None else webbrowser.open
         labels = self._default_labels() if labels is None else tuple(labels)
-        body = self.to_markdown()
+        body = self._full_markdown()
 
         while True:
             url = self.issue_url_from_body(body, labels=labels)
@@ -261,9 +264,12 @@ class _Report:
                     tmp.write(body)
                     tmp_path = Path(tmp.name)
                 try:
-                    result = subprocess.run(
-                        [*shlex.split(cmd), str(tmp_path)], check=False
-                    )
+                    # POSIX shell parsing strips backslashes from Windows paths.
+                    if PureWindowsPath(cmd).is_absolute() or Path(cmd).is_file():
+                        args = [cmd]
+                    else:
+                        args = shlex.split(cmd)
+                    result = subprocess.run([*args, str(tmp_path)], check=False)
                     if result.returncode:
                         print("Editor failed. Draft unchanged.", file=out)
                         continue
@@ -300,6 +306,13 @@ class CrashReport(_Report):
     exc_message: str
     top_frame: str
     traceback_text: str
+    labels: tuple[str, ...] = ("bug",)
+
+    def _default_labels(self) -> tuple[str, ...]:
+        return self.labels
+
+    def _full_markdown(self) -> str:
+        return self.to_markdown(max_tb_chars=len(self.traceback_text))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -311,8 +324,7 @@ class CrashReport(_Report):
         }
 
     def _title(self) -> str:
-        msg = self.exc_message[:80].replace("\n", " ").strip()
-        return f"Crash: {self.exc_type}" + (f": {msg}" if msg else "")
+        return f"Crash: {self.exc_type}"
 
     def _details(self, max_tb_chars: int) -> str:
         tb = truncate_traceback(self.traceback_text, max_chars=max_tb_chars)
@@ -365,9 +377,6 @@ class FeedbackReport(_Report):
     """A user observation without an exception or traceback."""
 
     observation: str
-
-    def _default_labels(self) -> tuple[str, ...]:
-        return ()
 
     def __repr__(self) -> str:
         return f"FeedbackReport(repo={self.repo!r})"
@@ -504,6 +513,7 @@ class Reporter:
 
         report = CrashReport(
             **self._environment(),
+            labels=self.labels,
             exc_type=exc_type,
             exc_message=exc_message,
             top_frame=top_frame,
