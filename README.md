@@ -18,7 +18,7 @@ In a notebook or job without an interactive terminal, Pratfall returns a report 
 
 ## Installation
 
-Pratfall requires Python 3.12 or later.
+Pratfall requires Python 3.13 or later.
 
 ```bash
 pip install pratfall
