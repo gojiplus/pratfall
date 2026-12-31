@@ -72,7 +72,7 @@ def fit(df, alpha=0.1):
 
 Calling `feedback(message)` works even when nothing raised an exception. It returns a `FeedbackReport` of the original observation. Edits apply to the draft in the review menu. Use `review=False` to build a report without prompting. Call `reporter.clear_crumbs()` at the start of a new run to exclude steps from earlier runs.
 
-A guard re-raises the original error. With a GitHub tracker it also prints a duplicate search and a prefilled issue link. Feedback drafts start unlabeled. Crash reports default to the `bug` label. The context manager form is `with reporter.guard():`. Use `reporter.last_report.review()` after catching a crash, or save the original report with `reporter.last_report.save_bundle("bug_report.json", fmt="json")` if a report exists.
+When guards nest, the outermost guard reports an error only if it escapes the package call. The guard re-raises the original error. With a GitHub tracker it also prints a duplicate search and a prefilled issue link. Feedback drafts start unlabeled. Crash reports default to the `bug` label. The context manager form is `with reporter.guard():`. Use `reporter.last_report.review()` after catching a crash, or save the original report with `reporter.last_report.save_bundle("bug_report.json", fmt="json")` if a report exists.
 
 ### Configure crash counts
 

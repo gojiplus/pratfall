@@ -1,5 +1,6 @@
 import io
 import json
+from contextvars import Context
 from email.message import Message
 from unittest.mock import Mock
 
@@ -224,4 +225,58 @@ def test_terminal_shows_how_to_preview_without_sending(transport, monkeypatch):
     )
     fail(reporter)
     assert f"{__name__}.crash_reporting()" in out.getvalue()
+    transport.assert_not_called()
+
+
+def test_generator_resumed_in_a_different_context(transport):
+    reporter = configured()
+
+    def generate():
+        with reporter.guard():
+            yield 1
+            fit()
+
+    source = generate()
+    assert Context().run(next, source) == 1
+    with pytest.raises(RuntimeError, match="sensitive text"):
+        Context().run(next, source)
+
+
+def test_internal_filter_uses_module_override(transport):
+    reporter = configured(only_internal_frames=True)
+    fail(reporter)
+    assert reporter.crash_reporting()["preview"] is not None
+
+
+@pytest.mark.parametrize("label", ["Tracker", "Issue"])
+def test_external_tracker_blocks_repository_fallback(monkeypatch, label):
+    info = Message()
+    info["Project-URL"] = f"{label}, https://tracker.invalid"
+    info["Project-URL"] = "Source, https://github.com/org/a"
+    monkeypatch.setattr("pratfall.repository.metadata.metadata", lambda _: info)
+    assert Reporter(pkg="demo").repo == ""
+
+
+def test_nested_guard_keeps_outer_operation(transport):
+    reporter = configured()
+
+    @reporter.guard
+    def helper():
+        raise RuntimeError("failed")
+
+    @reporter.guard
+    def fit():
+        helper()
+
+    with pytest.raises(RuntimeError):
+        fit()
+    preview = reporter.crash_reporting()["preview"]
+    assert isinstance(preview, dict) and preview["operation"] == "fit"
+
+
+def test_nested_failure_caught_by_package_is_not_counted(transport):
+    reporter = configured()
+    reporter.crash_reporting("always")
+    with reporter.guard():
+        fail(reporter)
     transport.assert_not_called()

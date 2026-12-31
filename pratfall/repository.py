@@ -33,7 +33,15 @@ def discover_repo(pkg: str) -> str:
     for field in urls:
         label, _, url = field.partition(",")
         key = re.sub("[^a-z]", "", label.lower())
-        if key in {"issues", "issuetracker", "bugs", "bugtracker", "bugreports"}:
+        if key in {
+            "issue",
+            "issues",
+            "tracker",
+            "issuetracker",
+            "bugs",
+            "bugtracker",
+            "bugreports",
+        }:
             group = "issues"
         elif key in {"source", "sourcecode", "repository", "repo"}:
             group = "repository"

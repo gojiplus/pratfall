@@ -16,7 +16,7 @@ import urllib.parse
 import webbrowser
 from collections import deque
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from importlib import metadata
@@ -444,6 +444,11 @@ def _clean_context(value: Any, depth: int = 0) -> Any:
     return _clean_context(profile_value(value), depth + 1)
 
 
+@dataclass
+class _GuardScope:
+    active: bool = True
+
+
 class Reporter:
     """Package-scoped bug-report helper with breadcrumb ring buffer and guard."""
 
@@ -470,13 +475,14 @@ class Reporter:
         if not pkg:
             raise ValueError("Specify the distribution name with pkg=")
         self.repo = discover_repo(pkg) if repo is None else repo.strip("/")
+        self.module = module or pkg.replace("-", "_")
         self._counter = (
-            CrashCounter(pkg, counter_url, operations, module or pkg.replace("-", "_"))
+            CrashCounter(pkg, counter_url, operations, self.module)
             if counter_url
             else None
         )
-        self._guarded_error: ContextVar[BaseException | bool | None] = ContextVar(
-            "guarded_error", default=None
+        self._scope: ContextVar[_GuardScope | None] = ContextVar(
+            "guard_scope", default=None
         )
         self.pkg = pkg
         self.version = version or _safe_pkg_version(pkg)
@@ -510,12 +516,10 @@ class Reporter:
         self._crumbs.clear()
 
     def _is_internal_exception(self, exc: BaseException) -> bool:
-        frames = traceback.extract_tb(exc.__traceback__)
-        if not frames:
-            return False
-        pkg_norm = self.pkg.replace("-", "_")
-        deepest = frames[-1].filename.replace("\\", "/")
-        return f"/{pkg_norm}/" in deepest or deepest.endswith(f"/{pkg_norm}.py")
+        origin = ""
+        for frame, _ in traceback.walk_tb(exc.__traceback__):
+            origin = frame.f_globals.get("__name__", "")
+        return origin == self.module or origin.startswith(self.module + ".")
 
     def _environment(self) -> dict[str, Any]:
         dep_versions = _installed_common_deps() if self.include_common_deps else {}
@@ -605,10 +609,10 @@ class Reporter:
     def _handle_exception(self, exc: BaseException) -> None:
         if isinstance(exc, self.ignore_exceptions):
             return
-        if self.only_internal_frames and not self._is_internal_exception(exc):
-            return
         # Reporting failures must never replace the exception being diagnosed.
         try:
+            if self.only_internal_frames and not self._is_internal_exception(exc):
+                return
             report = self.build_report(exc)
             self.emit(report)
             if self._counter is not None and isinstance(exc, Exception):
@@ -643,17 +647,22 @@ class Reporter:
 
     @contextmanager
     def _guard(self):
-        # A single exception can cross several decorated public entry points.
-        # Forget the exception when the outermost guard unwinds.
-        outer = self._guarded_error.get() is None
-        token = self._guarded_error.set(False) if outer else None
+        # Only the outer guard sees the complete traceback and knows whether
+        # an inner failure was caught by the package.
+        parent = self._scope.get()
+        if parent is not None and parent.active:
+            yield
+            return
+        scope = _GuardScope()
+        token = self._scope.set(scope)
         try:
             yield
         except BaseException as exc:
-            if self._guarded_error.get() is not exc:
-                self._guarded_error.set(exc)
-                self._handle_exception(exc)
+            self._handle_exception(exc)
             raise
         finally:
-            if token is not None:
-                self._guarded_error.reset(token)
+            # A generator may resume in another context, where resetting the
+            # original ContextVar token would mask the user's exception.
+            scope.active = False
+            with suppress(ValueError):
+                self._scope.reset(token)
