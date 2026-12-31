@@ -6,7 +6,7 @@ Keep this on Workers Free. A paid account can incur charges even if D1 accepts n
 
 ## Private reports
 
-From this directory, use Wrangler with an account ID supplied via `CLOUDFLARE_ACCOUNT_ID`. Read-only maintainers can use a D1 read credential. No public read endpoint exists. Never put an API token into Git or the package.
+From this directory, use Wrangler with the account ID in the ignored `deploy.toml` file. Read-only maintainers can use a D1 read credential. No public read endpoint exists. Never put an API token into Git or the package.
 
 ```sh
 python3 report.py
@@ -29,4 +29,4 @@ In another shell, run `python3 check_client.py` with the Ethnicolr environment a
 
 ## Deployment and recovery
 
-The checked-in Wrangler configuration has a dummy local database ID and public deployment switched off. Keep the account-specific copy in ignored `deploy.toml`. Use the D1 ID for `ethnicolr-counts` and set `workers_dev = true` in that copy only. Apply `schema.sql` using Wrangler D1 execute with `--remote --config deploy.toml` before deploying. Inspect the Worker and database names first to avoid replacing another project. Publish with `npx --yes wrangler@4.177.0 deploy --config deploy.toml`. Use the same command after changing `PAUSED` to `"true"` to suspend intake. Pausing leaves stored counts intact and incoming requests still count toward the Worker quota.
+The checked-in Wrangler configuration has a dummy local database ID and public deployment switched off. Keep the account-specific copy in ignored `deploy.toml`. Add the top-level `account_id` setting. Use the D1 ID for `ethnicolr-counts` and set `workers_dev = true` in that copy only. Apply `schema.sql` using Wrangler D1 execute with `--remote --config deploy.toml` before deploying. Inspect the Worker and database names first to avoid replacing another project. Publish with `npx --yes wrangler@4.177.0 deploy --config deploy.toml`. Use the same command after changing `PAUSED` to `"true"` to suspend intake. Pausing leaves stored counts intact and incoming requests still count toward the Worker quota.

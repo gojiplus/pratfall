@@ -20,8 +20,8 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.days <= 90:
         parser.error("Choose a window from 1 to 90 days")
-    if not args.local and not os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
-        parser.error("Set CLOUDFLARE_ACCOUNT_ID or use --local")
+    if not args.local and not Path(__file__).with_name("deploy.toml").is_file():
+        parser.error("Configure deploy.toml or use --local")
     fields = ["day_utc", "version", "operation", "error", "fingerprint", "reports"]
     rows = []
     # A UTC day holds at most 2,000 groups. Bound result sizes for long ranges.
@@ -40,6 +40,8 @@ def main():
                 "d1",
                 "execute",
                 "ethnicolr-counts",
+                "--config",
+                "wrangler.toml" if args.local else "deploy.toml",
                 "--local" if args.local else "--remote",
                 "--command",
                 query,
