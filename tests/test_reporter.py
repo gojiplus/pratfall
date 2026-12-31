@@ -167,8 +167,15 @@ def test_crash_review_respects_labels_and_keeps_message_out_of_title():
     assert "Jane" not in report.issue_url_from_body("Edited")
 
 
-@pytest.mark.parametrize("flags", ["", " --wait"])
-def test_windows_editor_path(monkeypatch, flags):
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ("", []),
+        (" --wait", ["--wait"]),
+        (' --cmd="set ft=markdown"', ["--cmd=set ft=markdown"]),
+    ],
+)
+def test_windows_editor_path(monkeypatch, flags, expected):
     from subprocess import CompletedProcess
 
     editor = r"C:\Windows\notepad.exe"
@@ -184,4 +191,35 @@ def test_windows_editor_path(monkeypatch, flags):
     report.review(
         editor=editor + flags, input_fn=lambda _: next(actions), stream=io.StringIO()
     )
-    assert calls == [[editor, *flags.split()]]
+    assert calls == [[editor, *expected]]
+
+
+def test_review_large_dependency_list():
+    from dataclasses import replace
+
+    report = Reporter("org/demo", "demo").build_report(RuntimeError("failure"))
+    report = replace(report, deps={f"package{i}": "1.2.3" for i in range(250)})
+    urls = []
+    report.review(input_fn=lambda _: "o", open_fn=urls.append, stream=io.StringIO())
+    assert len(urls[0]) <= 7500
+
+
+def test_unchanged_editor_preserves_windows_line_endings(monkeypatch):
+    from subprocess import CompletedProcess
+
+    monkeypatch.setattr(
+        "pratfall.reporter.subprocess.run",
+        lambda args, **kwargs: CompletedProcess(args, 0),
+    )
+    report = Reporter("org/demo", "demo").build_report(
+        RuntimeError("start\r\n" + "x" * 9000 + "end")
+    )
+    actions = iter(["e", "o"])
+    urls = []
+    report.review(
+        editor="editor",
+        input_fn=lambda _: next(actions),
+        open_fn=urls.append,
+        stream=io.StringIO(),
+    )
+    assert urls == [report.issue_url()]

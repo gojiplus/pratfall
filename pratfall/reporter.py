@@ -209,7 +209,10 @@ class _Report:
             else:
                 hi = mid - 1
         params["body"] = cleaned_body[:lo] + suffix
-        return base + urllib.parse.urlencode(params)
+        shortened = base + urllib.parse.urlencode(params)
+        if len(shortened) > max_url_length:
+            raise ValueError("URL budget too small for GitHub issue metadata")
+        return shortened
 
     def review(
         self,
@@ -259,7 +262,7 @@ class _Report:
                     print("Set $EDITOR or choose [s] to save a local copy.", file=out)
                     continue
                 with tempfile.NamedTemporaryFile(
-                    mode="w+", suffix=".md", delete=False, encoding="utf-8"
+                    mode="w+", suffix=".md", delete=False, encoding="utf-8", newline=""
                 ) as tmp:
                     tmp.write(body)
                     tmp_path = Path(tmp.name)
@@ -267,15 +270,18 @@ class _Report:
                     # POSIX shell parsing strips backslashes from Windows paths.
                     if Path(cmd).is_file():
                         args = [cmd]
-                    elif PureWindowsPath(cmd).is_absolute():
-                        args = [arg.strip('"') for arg in shlex.split(cmd, posix=False)]
+                    elif PureWindowsPath(cmd.lstrip('"')).is_absolute():
+                        lexer = shlex.shlex(cmd, posix=True)
+                        lexer.whitespace_split = True
+                        lexer.escape = lexer.commenters = ""
+                        args = list(lexer)
                     else:
                         args = shlex.split(cmd)
                     result = subprocess.run([*args, str(tmp_path)], check=False)
                     if result.returncode:
                         print("Editor failed. Draft unchanged.", file=out)
                         continue
-                    edited = scrub(tmp_path.read_text(encoding="utf-8"))
+                    edited = scrub(tmp_path.read_bytes().decode("utf-8"))
                     if edited != body:
                         body = edited
                         url = self.issue_url_from_body(body, labels=labels)
@@ -343,7 +349,8 @@ class CrashReport(_Report):
     ) -> str:
         """Return a pre-filled GitHub new-issue URL guaranteed under max_url_length."""
         title = self._title()
-        label_str = ",".join(self._default_labels() if labels is None else labels)
+        labels = self.labels if labels is None else tuple(labels)
+        label_str = ",".join(labels)
 
         base = f"https://github.com/{self.repo}/issues/new?"
 
@@ -364,10 +371,9 @@ class CrashReport(_Report):
             + "\n*(Breadcrumbs omitted to fit URL limit; "
             "attach local bundle if saved.)*\n"
         )
-        params = {"title": title, "body": body}
-        if label_str:
-            params["labels"] = label_str
-        return base + urllib.parse.urlencode(params)
+        return self.issue_url_from_body(
+            body, labels=labels, max_url_length=max_url_length
+        )
 
     def search_url(self) -> str:
         """Return a 1-click GitHub Issues search URL to check for duplicate reports."""
