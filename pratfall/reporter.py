@@ -362,6 +362,9 @@ class CrashReport(_Report):
         title = self._title()
         labels = self.labels if labels is None else tuple(labels)
         label_str = ",".join(labels)
+        if len(urllib.parse.quote_plus(label_str)) > max_url_length // 2:
+            labels = ()
+            label_str = ""
 
         base = f"https://github.com/{self.repo}/issues/new?"
 

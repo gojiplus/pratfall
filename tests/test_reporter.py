@@ -227,11 +227,13 @@ def test_unchanged_editor_preserves_windows_line_endings(monkeypatch):
 
 def test_oversized_labels_do_not_mask_crash():
     reporter = Reporter("org/demo", "demo", labels=["a" * 8000], stream=io.StringIO())
+    reporter.crumb("keep_this_step")
     with pytest.raises(RuntimeError, match="original"), reporter.guard():
         raise RuntimeError("original")
     report = reporter.last_report
     assert report is not None
     assert len(report.issue_url()) <= 7500
+    assert "keep_this_step" in report.issue_url()
     assert report.review(input_fn=lambda _: "q") == "canceled"
 
 
