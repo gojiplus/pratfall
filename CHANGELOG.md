@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+- Package users can preview a crash count, send it once, enable future counts, or turn counting off. No report is sent by default.
+- Developers can configure a counter on `Reporter` and use the setup and reporting scripts in the repository. No runtime dependencies were added.
+- Infer a GitHub tracker from installed package metadata. Keep drafts local when the tracker is missing or ambiguous.
+- Preserve decorated function signatures, avoid duplicate reports from nested guards, and handle missing home directories when scrubbing.
+
 ## [0.2.0] - 2026-12-30
 
 - Require Python 3.13 or later to match the shared package standard.

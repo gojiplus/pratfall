@@ -16,14 +16,18 @@ import urllib.parse
 import webbrowser
 from collections import deque
 from collections.abc import Callable, Iterable
-from contextlib import contextmanager
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path, PureWindowsPath
 from subprocess import run as run_editor
-from typing import Any, ParamSpec, TypeVar
+from types import TracebackType
+from typing import Any, ParamSpec, TypeVar, overload
+from uuid import uuid4
 
+from .counter import CrashCounter, frame_module
 from .profile import profile as profile_value
+from .repository import discover_repo
 from .scrub import scrub, truncate_traceback
 
 P = ParamSpec("P")
@@ -185,6 +189,8 @@ class _Report:
         max_url_length: int = 7500,
     ) -> str:
         """Build a pre-filled GitHub new-issue URL from user-edited Markdown."""
+        if not self.repo:
+            raise ValueError("No GitHub issue tracker configured")
         title = self._title()
         label_str = ",".join(self._default_labels() if labels is None else labels)
         base = f"https://github.com/{self.repo}/issues/new?"
@@ -245,27 +251,29 @@ class _Report:
         opener = open_fn if open_fn is not None else webbrowser.open
         labels = self._default_labels() if labels is None else tuple(labels)
         body = self._full_markdown()
-        url = self.issue_url(labels=labels)
-
+        url = self.issue_url(labels=labels) if self.repo else None
         while True:
-            query = urllib.parse.urlsplit(url).query
-            draft = urllib.parse.parse_qs(query, keep_blank_values=True)["body"][0]
-            print(self.render_preview(body=draft), file=out)
-            print(f"Issue tracker: https://github.com/{self.repo}/issues", file=out)
-            print(f"Issue title: {self._title()}", file=out)
-            print("Submitted issues are public on public repositories.", file=out)
-            print("Opening sends the draft to GitHub. Submit there to post.", file=out)
-            if draft != scrub(body):
-                print("GitHub draft shortened. Save to keep the full report.", file=out)
-            choice = (
-                ask(
-                    "[o]pen GitHub issue draft, [e]dit, [s]ave locally, "
-                    "[p]rint URL, [q]uit (default q): "
+            actions = "[e]dit, [s]ave locally, [q]uit (default q): "
+            if url:
+                query = urllib.parse.urlsplit(url).query
+                draft = urllib.parse.parse_qs(query, keep_blank_values=True)["body"][0]
+                print(self.render_preview(body=draft), file=out)
+                print(f"Issue tracker: https://github.com/{self.repo}/issues", file=out)
+                print(f"Issue title: {self._title()}", file=out)
+                print("Submitted issues are public on public repositories.", file=out)
+                print(
+                    "Opening sends the draft to GitHub. Submit there to post.", file=out
                 )
-                .strip()
-                .lower()
-                or "q"
-            )
+                if draft != scrub(body):
+                    print(
+                        "GitHub draft shortened. Save to keep the full report.",
+                        file=out,
+                    )
+                actions = "[o]pen GitHub issue draft, [p]rint URL, " + actions
+            else:
+                print(self.render_preview(body=body), file=out)
+                print("Local draft. No GitHub tracker configured.", file=out)
+            choice = ask(actions).strip().lower() or "q"
             if choice == "e":
                 cmd = editor or os.environ.get("VISUAL") or os.environ.get("EDITOR")
                 if not cmd:
@@ -295,13 +303,14 @@ class _Report:
                     edited = scrub(tmp_path.read_bytes().decode("utf-8"))
                     if edited != body:
                         body = edited
-                        url = self.issue_url_from_body(body, labels=labels)
+                        if self.repo:
+                            url = self.issue_url_from_body(body, labels=labels)
                 except (OSError, ValueError) as exc:
                     print(f"Could not edit report: {exc}", file=out)
                 finally:
                     tmp_path.unlink(missing_ok=True)
                 continue
-            if choice == "o":
+            if choice == "o" and url:
                 if opener(url) is False:
                     print(
                         "Could not open browser. Choose [p] to copy the URL.", file=out
@@ -309,7 +318,7 @@ class _Report:
                     continue
                 print("Opened GitHub draft.", file=out)
                 return "opened"
-            if choice == "p":
+            if choice == "p" and url:
                 print(f"GitHub Issue URL:\n{url}", file=out)
                 return "printed"
             if choice == "s":
@@ -359,6 +368,8 @@ class CrashReport(_Report):
         max_url_length: int = 7500,
     ) -> str:
         """Return a pre-filled GitHub new-issue URL guaranteed under max_url_length."""
+        if not self.repo:
+            raise ValueError("No GitHub issue tracker configured")
         title = self._title()
         labels = self.labels if labels is None else tuple(labels)
         label_str = ",".join(labels)
@@ -391,6 +402,8 @@ class CrashReport(_Report):
 
     def search_url(self) -> str:
         """Return a 1-click GitHub Issues search URL to check for duplicate reports."""
+        if not self.repo:
+            raise ValueError("No GitHub issue tracker configured")
         func_part = self.top_frame.split(":")[-1] if ":" in self.top_frame else ""
         query = f"is:issue {self.exc_type} {func_part}".strip()
         params = urllib.parse.urlencode({"q": query})
@@ -432,14 +445,56 @@ def _clean_context(value: Any, depth: int = 0) -> Any:
     return _clean_context(profile_value(value), depth + 1)
 
 
+class _Guard(AbstractContextManager[None]):
+    """Track active callers by identity without retaining frames or local data."""
+
+    def __init__(self, reporter: Reporter):
+        self.reporter = reporter
+        self.key: int | None = None
+
+    def __enter__(self) -> None:
+        if self.key is not None:
+            raise RuntimeError("Use a fresh reporter.guard() for each with block")
+        if hasattr(sys, "_getframe"):
+            self.key = id(sys._getframe(1))
+            active = self.reporter._active
+            active[self.key] = active.get(self.key, 0) + 1
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        active = self.reporter._active
+        if self.key is not None:
+            active[self.key] -= 1
+            if not active[self.key]:
+                del active[self.key]
+        if exc is None or isinstance(exc, GeneratorExit):
+            return
+        # A suspended generator can share a context with unrelated calls.
+        # Defer only to a guard that can actually catch this exception.
+        if active and hasattr(sys, "_getframe"):
+            caller = sys._getframe(1)
+            while caller is not None:
+                if id(caller) in active:
+                    return
+                caller = caller.f_back
+        self.reporter._handle_exception(exc)
+
+
 class Reporter:
     """Package-scoped bug-report helper with breadcrumb ring buffer and guard."""
 
     def __init__(
         self,
-        repo: str,
-        pkg: str,
+        repo: str | None = None,
+        pkg: str = "",
         *,
+        counter_url: str | None = None,
+        operations: Iterable[str] = (),
+        module: str | None = None,
         version: str | None = None,
         deps: Iterable[str] = (),
         include_common_deps: bool = True,
@@ -452,7 +507,17 @@ class Reporter:
         only_internal_frames: bool = False,
         stream: Any = None,
     ) -> None:
-        self.repo = repo.strip("/")
+        if not pkg:
+            raise ValueError("Specify the distribution name with pkg=")
+        self.repo = discover_repo(pkg) if repo is None else repo.strip("/")
+        self.module = module or pkg.replace("-", "_")
+        self._counter = (
+            CrashCounter(pkg, counter_url, operations, self.module)
+            if counter_url
+            else None
+        )
+        self._active: dict[int, int] = {}
+        self._marker = "_pratfall_" + uuid4().hex
         self.pkg = pkg
         self.version = version or _safe_pkg_version(pkg)
         self.deps = tuple(deps)
@@ -485,12 +550,10 @@ class Reporter:
         self._crumbs.clear()
 
     def _is_internal_exception(self, exc: BaseException) -> bool:
-        frames = traceback.extract_tb(exc.__traceback__)
-        if not frames:
-            return False
-        pkg_norm = self.pkg.replace("-", "_")
-        deepest = frames[-1].filename.replace("\\", "/")
-        return f"/{pkg_norm}/" in deepest or deepest.endswith(f"/{pkg_norm}.py")
+        origin = ""
+        for frame, _ in traceback.walk_tb(exc.__traceback__):
+            origin = frame_module(frame)
+        return origin == self.module or origin.startswith(self.module + ".")
 
     def _environment(self) -> dict[str, Any]:
         dep_versions = _installed_common_deps() if self.include_common_deps else {}
@@ -506,6 +569,20 @@ class Reporter:
             "deps": dep_versions,
             "breadcrumbs": list(self._crumbs),
         }
+
+    def crash_reporting(self, mode: str | None = None) -> dict[str, object]:
+        """Inspect consent or choose once, always, or off for internal crashes."""
+        if self._counter is None:
+            if mode not in (None, "off"):
+                raise ValueError("No counter_url configured for this package")
+            return {
+                "mode": "off",
+                "source": "unconfigured",
+                "destination": None,
+                "preview": None,
+                "sent": None,
+            }
+        return self._counter.control(mode)
 
     def feedback(self, message: str, *, review: bool = True) -> FeedbackReport:
         """Describe unexpected behavior and review locally in a terminal."""
@@ -555,6 +632,8 @@ class Reporter:
             f"\n[{self.pkg}] Unexpected {report.exc_type} occurred.",
             file=out,
         )
+        if not self.repo:
+            return
         print(f"  Search existing issues: {report.search_url()}", file=out)
         print(
             f"  Report this bug:        {report.issue_url(labels=self.labels)}",
@@ -564,34 +643,44 @@ class Reporter:
     def _handle_exception(self, exc: BaseException) -> None:
         if isinstance(exc, self.ignore_exceptions):
             return
-        if self.only_internal_frames and not self._is_internal_exception(exc):
-            return
         # Reporting failures must never replace the exception being diagnosed.
         try:
-            self.emit(self.build_report(exc))
+            if self.only_internal_frames and not self._is_internal_exception(exc):
+                return
+            # A failure can leave one task and be re-raised by another.
+            # Keep no exception or traceback references on the reporter.
+            seen = BaseException.__getattribute__(exc, "__dict__")
+            if self._marker in seen:
+                return
+            seen[self._marker] = True
+            report = self.build_report(exc)
+            self.emit(report)
+            if self._counter is not None and isinstance(exc, Exception):
+                pending = self._counter.record(exc, report)
+                out = self._stream if self._stream is not None else sys.stderr
+                if pending and getattr(out, "isatty", lambda: False)():
+                    print(
+                        f"  Count not sent. Preview with {self._counter.module}"
+                        ".crash_reporting()",
+                        file=out,
+                    )
         except Exception:  # noqa: BLE001 - a broken formatter can raise any error
             return
+
+    @overload
+    def guard(self, fn: Callable[P, R]) -> Callable[P, R]: ...
+
+    @overload
+    def guard(self, fn: None = None) -> AbstractContextManager[None]: ...
 
     def guard(self, fn: Callable[P, R] | None = None) -> Any:
         """Use as `@reporter.guard` or `with reporter.guard():` to emit a bug link."""
         if fn is None:
-
-            @contextmanager
-            def _ctx():
-                try:
-                    yield
-                except BaseException as exc:
-                    self._handle_exception(exc)
-                    raise
-
-            return _ctx()
+            return _Guard(self)
 
         @functools.wraps(fn)
         def _wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
-            try:
+            with _Guard(self):
                 return fn(*args, **kwargs)
-            except BaseException as exc:
-                self._handle_exception(exc)
-                raise
 
         return _wrapped

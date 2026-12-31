@@ -1,7 +1,7 @@
 [project]
 name = "pratfall"
-version = "0.2.0"
-description = "Zero-dependency GitHub crash reports and user feedback for Python packages"
+version = "0.3.0"
+description = "GitHub feedback and consent-based crash counts for Python packages"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "MIT"
