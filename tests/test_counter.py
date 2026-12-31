@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 from contextvars import Context
@@ -323,3 +324,33 @@ def test_module_entry_point(transport, monkeypatch):
     monkeypatch.setitem(globals(), "__name__", "__main__")
     fail(reporter)
     assert reporter.crash_reporting()["preview"] is not None
+
+
+def test_task_exception_crosses_guards_only_once(transport):
+    reporter = configured()
+    reporter.crash_reporting("always")
+
+    async def inner():
+        with reporter.guard():
+            fit()
+
+    async def outer():
+        with reporter.guard():
+            await asyncio.create_task(inner())
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(outer())
+    transport.assert_called_once()
+
+
+def test_normal_generator_close_is_not_a_crash(transport):
+    reporter = configured()
+
+    def generate():
+        with reporter.guard():
+            yield 1
+
+    source = generate()
+    next(source)
+    source.close()
+    assert reporter.last_report is None

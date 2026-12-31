@@ -23,6 +23,7 @@ from pathlib import Path, PureWindowsPath
 from subprocess import run as run_editor
 from types import TracebackType
 from typing import Any, ParamSpec, TypeVar, overload
+from uuid import uuid4
 
 from .counter import CrashCounter, frame_module
 from .profile import profile as profile_value
@@ -470,7 +471,7 @@ class _Guard(AbstractContextManager[None]):
             active[self.key] -= 1
             if not active[self.key]:
                 del active[self.key]
-        if exc is None:
+        if exc is None or isinstance(exc, GeneratorExit):
             return
         # A suspended generator can share a context with unrelated calls.
         # Defer only to a guard that can actually catch this exception.
@@ -516,6 +517,7 @@ class Reporter:
             else None
         )
         self._active: dict[int, int] = {}
+        self._marker = "_pratfall_" + uuid4().hex
         self.pkg = pkg
         self.version = version or _safe_pkg_version(pkg)
         self.deps = tuple(deps)
@@ -645,6 +647,12 @@ class Reporter:
         try:
             if self.only_internal_frames and not self._is_internal_exception(exc):
                 return
+            # A failure can leave one task and be re-raised by another.
+            # Keep no exception or traceback references on the reporter.
+            seen = BaseException.__getattribute__(exc, "__dict__")
+            if self._marker in seen:
+                return
+            seen[self._marker] = True
             report = self.build_report(exc)
             self.emit(report)
             if self._counter is not None and isinstance(exc, Exception):
