@@ -211,6 +211,10 @@ class _Report:
         params["body"] = cleaned_body[:lo] + suffix
         shortened = base + urllib.parse.urlencode(params)
         if len(shortened) > max_url_length:
+            if label_str:
+                return self.issue_url_from_body(
+                    body, labels=(), max_url_length=max_url_length
+                )
             raise ValueError("URL budget too small for GitHub issue metadata")
         return shortened
 
@@ -272,6 +276,7 @@ class _Report:
                         args = [cmd]
                     elif PureWindowsPath(cmd.lstrip('"')).is_absolute():
                         lexer = shlex.shlex(cmd, posix=True)
+                        lexer.quotes = '"'
                         lexer.whitespace_split = True
                         lexer.escape = lexer.commenters = ""
                         args = list(lexer)
@@ -552,8 +557,11 @@ class Reporter:
             return
         if self.only_internal_frames and not self._is_internal_exception(exc):
             return
-        report = self.build_report(exc)
-        self.emit(report)
+        # Reporting failures must never replace the exception being diagnosed.
+        try:
+            self.emit(self.build_report(exc))
+        except (ValueError, OSError):
+            return
 
     def guard(self, fn: Callable[P, R] | None = None) -> Any:
         """Use as `@reporter.guard` or `with reporter.guard():` to emit a bug link."""

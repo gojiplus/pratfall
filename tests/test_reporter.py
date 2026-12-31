@@ -178,7 +178,7 @@ def test_crash_review_respects_labels_and_keeps_message_out_of_title():
 def test_windows_editor_path(monkeypatch, flags, expected):
     from subprocess import CompletedProcess
 
-    editor = r"C:\Windows\notepad.exe"
+    editor = r"C:\Users\O'Brien\notepad.exe"
     calls = []
 
     def run(args, **kwargs):
@@ -223,3 +223,13 @@ def test_unchanged_editor_preserves_windows_line_endings(monkeypatch):
         stream=io.StringIO(),
     )
     assert urls == [report.issue_url()]
+
+
+def test_oversized_labels_do_not_mask_crash():
+    reporter = Reporter("org/demo", "demo", labels=["a" * 8000], stream=io.StringIO())
+    with pytest.raises(RuntimeError, match="original"), reporter.guard():
+        raise RuntimeError("original")
+    report = reporter.last_report
+    assert report is not None
+    assert len(report.issue_url()) <= 7500
+    assert report.review(input_fn=lambda _: "q") == "canceled"
