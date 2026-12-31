@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+- Added `Reporter.feedback(message)` for reviewing, saving, or sharing unexpected results without an exception.
+- Scrub nested breadcrumb metadata and show the GitHub draft before opening it.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

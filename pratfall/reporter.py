@@ -1,4 +1,4 @@
-"""Core Reporter and CrashReport classes for pratfall."""
+"""Crash and feedback reports for pratfall."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import webbrowser
 from collections import deque
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
@@ -64,8 +65,8 @@ def _utc_now_iso() -> str:
 
 
 @dataclass(frozen=True)
-class CrashReport:
-    """Structured, privacy-scrubbed crash report."""
+class _Report:
+    """Local report with shared environment, export, and review controls."""
 
     repo: str
     package: str
@@ -74,13 +75,21 @@ class CrashReport:
     os_name: str
     os_platform: str
     deps: dict[str, str]
-    exc_type: str
-    exc_message: str
-    top_frame: str
     fingerprint: str
-    traceback_text: str
-    breadcrumbs: list[dict[str, Any]] = field(default_factory=list)
-    timestamp: str = field(default_factory=_utc_now_iso)
+    breadcrumbs: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
+    timestamp: str = field(default_factory=_utc_now_iso, kw_only=True)
+
+    def _default_labels(self) -> tuple[str, ...]:
+        return ("bug",)
+
+    def _title(self) -> str:
+        raise NotImplementedError
+
+    def _intro(self) -> str:
+        return ""
+
+    def _details(self, max_tb_chars: int) -> str:
+        return ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dict (compatible with Worker/D1 transport)."""
@@ -92,18 +101,13 @@ class CrashReport:
             "os": self.os_name,
             "platform": self.os_platform,
             "deps": self.deps,
-            "exc_type": self.exc_type,
-            "exc_message": self.exc_message,
-            "top_frame": self.top_frame,
             "fingerprint": self.fingerprint,
             "breadcrumbs": self.breadcrumbs,
-            "traceback": self.traceback_text,
             "timestamp": self.timestamp,
         }
 
     def to_markdown(self, *, max_tb_chars: int = 2800) -> str:
-        """Render the crash report as GitHub-flavored Markdown."""
-        tb_out = truncate_traceback(self.traceback_text, max_chars=max_tb_chars)
+        """Render the report as GitHub-flavored Markdown."""
         dep_lines = (
             "\n".join(f"  - `{k}`: `{v}`" for k, v in self.deps.items())
             if self.deps
@@ -117,6 +121,7 @@ class CrashReport:
             )
 
         return (
+            f"{self._intro()}"
             "### Environment\n"
             f"- Package: `{self.package}` (`{self.version}`)\n"
             f"- Python: `{self.python}`\n"
@@ -124,72 +129,21 @@ class CrashReport:
             f"- Fingerprint: `{self.fingerprint[:12]}`\n"
             f"- Dependencies:\n{dep_lines}\n"
             f"{crumb_block}\n"
-            "### Traceback\n"
-            f"```python\n{tb_out}\n```\n\n"
+            f"{self._details(max_tb_chars)}"
             "### Steps to reproduce\n"
             "*(Please add a minimal snippet or note what you ran.)*\n"
         )
 
-    def search_url(self) -> str:
-        """Return a 1-click GitHub Issues search URL to check for duplicate reports."""
-        func_part = self.top_frame.split(":")[-1] if ":" in self.top_frame else ""
-        query = f"is:issue {self.exc_type} {func_part}".strip()
-        params = urllib.parse.urlencode({"q": query})
-        return f"https://github.com/{self.repo}/issues?{params}"
-
     def issue_url(
         self,
         *,
-        labels: Iterable[str] = ("bug",),
+        labels: Iterable[str] | None = None,
         max_url_length: int = 7500,
     ) -> str:
         """Return a pre-filled GitHub new-issue URL guaranteed under max_url_length."""
-        short_msg = self.exc_message[:80].replace("\n", " ").strip()
-        title = (
-            f"Crash: {self.exc_type}: {short_msg}"
-            if short_msg
-            else f"Crash: {self.exc_type}"
+        return self.issue_url_from_body(
+            self.to_markdown(), labels=labels, max_url_length=max_url_length
         )
-        label_str = ",".join(labels)
-
-        base = f"https://github.com/{self.repo}/issues/new?"
-
-        # Progressively tighten traceback budget so the encoded URL never hits HTTP 414.
-        for tb_budget in (2800, 1600, 900, 400):
-            body = self.to_markdown(max_tb_chars=tb_budget)
-            params: dict[str, str] = {"title": title, "body": body}
-            if label_str:
-                params["labels"] = label_str
-            url = base + urllib.parse.urlencode(params)
-            if len(url) <= max_url_length:
-                return url
-
-        # Final fallback: drop breadcrumbs from URL body (save locally instead).
-        minimal = CrashReport(
-            repo=self.repo,
-            package=self.package,
-            version=self.version,
-            python=self.python,
-            os_name=self.os_name,
-            os_platform=self.os_platform,
-            deps=self.deps,
-            exc_type=self.exc_type,
-            exc_message=self.exc_message,
-            top_frame=self.top_frame,
-            fingerprint=self.fingerprint,
-            traceback_text=self.traceback_text,
-            breadcrumbs=[],
-            timestamp=self.timestamp,
-        )
-        body = (
-            minimal.to_markdown(max_tb_chars=600)
-            + "\n*(Breadcrumbs omitted to fit URL limit; "
-            "attach local bundle if saved.)*\n"
-        )
-        params = {"title": title, "body": body}
-        if label_str:
-            params["labels"] = label_str
-        return base + urllib.parse.urlencode(params)
 
     def save_bundle(self, path: str | Path | None = None, *, fmt: str = "md") -> Path:
         """Write the full scrubbed report to a local file for inspection."""
@@ -208,7 +162,7 @@ class CrashReport:
         return target
 
     def render_preview(self, *, body: str | None = None) -> str:
-        """Render a readable terminal preview box of the exact text to be sent."""
+        """Preview the local draft before any URL length limits apply."""
         content = body if body is not None else self.to_markdown()
         bar = "=" * 72
         return (
@@ -224,17 +178,12 @@ class CrashReport:
         self,
         body: str,
         *,
-        labels: Iterable[str] = ("bug",),
+        labels: Iterable[str] | None = None,
         max_url_length: int = 7500,
     ) -> str:
         """Build a pre-filled GitHub new-issue URL from user-edited Markdown."""
-        short_msg = self.exc_message[:80].replace("\n", " ").strip()
-        title = (
-            f"Crash: {self.exc_type}: {short_msg}"
-            if short_msg
-            else f"Crash: {self.exc_type}"
-        )
-        label_str = ",".join(labels)
+        title = self._title()
+        label_str = ",".join(self._default_labels() if labels is None else labels)
         base = f"https://github.com/{self.repo}/issues/new?"
 
         cleaned_body = scrub(body)
@@ -262,7 +211,7 @@ class CrashReport:
     def review(
         self,
         *,
-        labels: Iterable[str] = ("bug",),
+        labels: Iterable[str] | None = None,
         stream: Any = None,
         input_fn: Callable[[str], str] | None = None,
         open_fn: Callable[[str], Any] | None = None,
@@ -273,18 +222,28 @@ class CrashReport:
         Returns one of: 'opened', 'printed', 'saved', 'canceled', or 'non_interactive'.
         """
         out = stream if stream is not None else sys.stderr
-        if input_fn is None and not sys.stdin.isatty():
+        if input_fn is None and not (sys.stdin and sys.stdin.isatty()):
             return "non_interactive"
 
         ask = input_fn if input_fn is not None else input
         opener = open_fn if open_fn is not None else webbrowser.open
+        labels = self._default_labels() if labels is None else tuple(labels)
         body = self.to_markdown()
 
         while True:
-            print(self.render_preview(body=body), file=out)
+            url = self.issue_url_from_body(body, labels=labels)
+            query = urllib.parse.urlsplit(url).query
+            draft = urllib.parse.parse_qs(query, keep_blank_values=True)["body"][0]
+            print(self.render_preview(body=draft), file=out)
+            print(f"Issue tracker: https://github.com/{self.repo}/issues", file=out)
+            print(f"Issue title: {self._title()}", file=out)
+            print("Submitted issues are public on public repositories.", file=out)
+            print("Opening sends the draft to GitHub. Submit there to post.", file=out)
+            if draft != scrub(body):
+                print("GitHub draft shortened. Save to keep the full report.", file=out)
             choice = (
                 ask(
-                    "Action: [o]pen in GitHub, [e]dit first, [s]ave local file, "
+                    "[o]pen GitHub issue draft, [e]dit, [s]ave locally, "
                     "[p]rint URL, [q]uit (default q): "
                 )
                 .strip()
@@ -294,36 +253,149 @@ class CrashReport:
             if choice == "e":
                 cmd = editor or os.environ.get("VISUAL") or os.environ.get("EDITOR")
                 if not cmd:
-                    print("No $EDITOR/$VISUAL set; saving bundle instead.", file=out)
-                    saved = self.save_bundle()
-                    print(f"Saved editable report to: {saved}", file=out)
-                    return "saved"
+                    print("Set $EDITOR or choose [s] to save a local copy.", file=out)
+                    continue
                 with tempfile.NamedTemporaryFile(
                     mode="w+", suffix=".md", delete=False, encoding="utf-8"
                 ) as tmp:
                     tmp.write(body)
                     tmp_path = Path(tmp.name)
                 try:
-                    subprocess.run([cmd, str(tmp_path)], check=False)
-                    body = tmp_path.read_text(encoding="utf-8")
+                    result = subprocess.run(
+                        [*shlex.split(cmd), str(tmp_path)], check=False
+                    )
+                    if result.returncode:
+                        print("Editor failed. Draft unchanged.", file=out)
+                        continue
+                    body = scrub(tmp_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    print(f"Could not edit report: {exc}", file=out)
                 finally:
                     tmp_path.unlink(missing_ok=True)
                 continue
             if choice == "o":
-                url = self.issue_url_from_body(body, labels=labels)
-                opener(url)
-                print(f"Opened: {url}", file=out)
+                if opener(url) is False:
+                    print(
+                        "Could not open browser. Choose [p] to copy the URL.", file=out
+                    )
+                    continue
+                print("Opened GitHub draft.", file=out)
                 return "opened"
             if choice == "p":
-                url = self.issue_url_from_body(body, labels=labels)
                 print(f"GitHub Issue URL:\n{url}", file=out)
                 return "printed"
             if choice == "s":
-                saved = self.save_bundle()
+                saved = Path(f"pratfall_{self.fingerprint[:10]}.md")
                 saved.write_text(scrub(body), encoding="utf-8")
                 print(f"Saved report to: {saved}", file=out)
                 return "saved"
             return "canceled"
+
+
+@dataclass(frozen=True)
+class CrashReport(_Report):
+    """Report of a Python exception."""
+
+    exc_type: str
+    exc_message: str
+    top_frame: str
+    traceback_text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **super().to_dict(),
+            "exc_type": self.exc_type,
+            "exc_message": self.exc_message,
+            "top_frame": self.top_frame,
+            "traceback": self.traceback_text,
+        }
+
+    def _title(self) -> str:
+        msg = self.exc_message[:80].replace("\n", " ").strip()
+        return f"Crash: {self.exc_type}" + (f": {msg}" if msg else "")
+
+    def _details(self, max_tb_chars: int) -> str:
+        tb = truncate_traceback(self.traceback_text, max_chars=max_tb_chars)
+        return f"### Traceback\n```python\n{tb}\n```\n\n"
+
+    def issue_url(
+        self,
+        *,
+        labels: Iterable[str] | None = None,
+        max_url_length: int = 7500,
+    ) -> str:
+        """Return a pre-filled GitHub new-issue URL guaranteed under max_url_length."""
+        title = self._title()
+        label_str = ",".join(self._default_labels() if labels is None else labels)
+
+        base = f"https://github.com/{self.repo}/issues/new?"
+
+        # Progressively tighten traceback budget so the encoded URL never hits HTTP 414.
+        for tb_budget in (2800, 1600, 900, 400):
+            body = self.to_markdown(max_tb_chars=tb_budget)
+            params: dict[str, str] = {"title": title, "body": body}
+            if label_str:
+                params["labels"] = label_str
+            url = base + urllib.parse.urlencode(params)
+            if len(url) <= max_url_length:
+                return url
+
+        # Final fallback: drop breadcrumbs from URL body (save locally instead).
+        minimal = replace(self, breadcrumbs=[])
+        body = (
+            minimal.to_markdown(max_tb_chars=600)
+            + "\n*(Breadcrumbs omitted to fit URL limit; "
+            "attach local bundle if saved.)*\n"
+        )
+        params = {"title": title, "body": body}
+        if label_str:
+            params["labels"] = label_str
+        return base + urllib.parse.urlencode(params)
+
+    def search_url(self) -> str:
+        """Return a 1-click GitHub Issues search URL to check for duplicate reports."""
+        func_part = self.top_frame.split(":")[-1] if ":" in self.top_frame else ""
+        query = f"is:issue {self.exc_type} {func_part}".strip()
+        params = urllib.parse.urlencode({"q": query})
+        return f"https://github.com/{self.repo}/issues?{params}"
+
+
+@dataclass(frozen=True)
+class FeedbackReport(_Report):
+    """A user observation without an exception or traceback."""
+
+    observation: str
+
+    def _default_labels(self) -> tuple[str, ...]:
+        return ()
+
+    def __repr__(self) -> str:
+        return f"FeedbackReport(repo={self.repo!r})"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "observation": self.observation}
+
+    def _title(self) -> str:
+        # Editing the body must also remove any sensitive wording from the URL.
+        return f"Feedback on {self.package}"
+
+    def _intro(self) -> str:
+        return f"### What looked wrong?\n{self.observation}\n\n"
+
+
+def _clean_context(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        return scrub(value)[:200]
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    # Profiles contain nested dictionaries and lists. Bound cyclic inputs too.
+    if depth >= 8:
+        return "[truncated]"
+    if isinstance(value, dict):
+        return {scrub(str(k)): _clean_context(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)) and depth:
+        return [_clean_context(v, depth + 1) for v in value]
+    return _clean_context(profile_value(value), depth + 1)
 
 
 class Reporter:
@@ -369,15 +441,9 @@ class Reporter:
             "ts": _utc_now_iso(),
         }
         if context:
-            safe_ctx: dict[str, Any] = {}
-            for key, val in context.items():
-                if isinstance(val, (dict, int, float, bool)) or val is None:
-                    safe_ctx[key] = val
-                elif isinstance(val, str):
-                    safe_ctx[key] = scrub(val)[:200]
-                else:
-                    safe_ctx[key] = profile_value(val)
-            entry["context"] = safe_ctx
+            entry["context"] = {
+                scrub(key): _clean_context(val) for key, val in context.items()
+            }
         self._crumbs.append(entry)
 
     def clear_crumbs(self) -> None:
@@ -392,6 +458,34 @@ class Reporter:
         deepest = frames[-1].filename.replace("\\", "/")
         return f"/{pkg_norm}/" in deepest or deepest.endswith(f"/{pkg_norm}.py")
 
+    def _environment(self) -> dict[str, Any]:
+        dep_versions = _installed_common_deps() if self.include_common_deps else {}
+        for dep in self.deps:
+            dep_versions[dep] = _safe_pkg_version(dep)
+        return {
+            "repo": self.repo,
+            "package": self.pkg,
+            "version": self.version,
+            "python": sys.version.split()[0],
+            "os_name": platform.system(),
+            "os_platform": platform.platform(),
+            "deps": dep_versions,
+            "breadcrumbs": list(self._crumbs),
+        }
+
+    def feedback(self, message: str, *, review: bool = True) -> FeedbackReport:
+        """Describe unexpected behavior and review locally in a terminal."""
+        observation = scrub(message.strip())
+        source = f"{self.pkg}|{self.version}|feedback|{observation}"
+        report = FeedbackReport(
+            **self._environment(),
+            observation=observation,
+            fingerprint=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        )
+        if review:
+            report.review(stream=self._stream)
+        return report
+
     def build_report(self, exc: BaseException) -> CrashReport:
         """Build a scrubbed CrashReport from an exception and current breadcrumbs."""
         tb_raw = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
@@ -405,26 +499,16 @@ class Reporter:
 
         exc_type = type(exc).__name__
         exc_message = scrub(str(exc))
-        dep_versions = _installed_common_deps() if self.include_common_deps else {}
-        for dep in self.deps:
-            dep_versions[dep] = _safe_pkg_version(dep)
         fp_src = f"{self.pkg}|{self.version}|{exc_type}|{top_frame}"
         fingerprint = hashlib.sha256(fp_src.encode("utf-8")).hexdigest()
 
         report = CrashReport(
-            repo=self.repo,
-            package=self.pkg,
-            version=self.version,
-            python=sys.version.split()[0],
-            os_name=platform.system(),
-            os_platform=platform.platform(),
-            deps=dep_versions,
+            **self._environment(),
             exc_type=exc_type,
             exc_message=exc_message,
             top_frame=top_frame,
             fingerprint=fingerprint,
             traceback_text=tb_clean,
-            breadcrumbs=list(self._crumbs),
         )
         self.last_report = report
         return report
