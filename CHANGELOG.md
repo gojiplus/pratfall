@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
+- Require Python 3.14 or later. Python 3.13 users can stay on 0.3.0.
+
 ## [0.3.0] - 2026-12-30
 
 - Package users can preview a crash count, send it once, enable future counts, or turn counting off. No report is sent by default.
