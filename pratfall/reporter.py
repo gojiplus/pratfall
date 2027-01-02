@@ -15,20 +15,22 @@ import traceback
 import urllib.parse
 import webbrowser
 from collections import deque
-from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path, PureWindowsPath
 from subprocess import run as run_editor
-from types import TracebackType
-from typing import Any, ParamSpec, TypeVar, overload
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, overload
 from uuid import uuid4
 
 from .counter import CrashCounter, frame_module
 from .profile import profile as profile_value
 from .repository import discover_repo
 from .scrub import scrub, truncate_traceback
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+    from types import TracebackType
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -49,7 +51,7 @@ COMMON_DATA_DEPS: tuple[str, ...] = (
 def _safe_pkg_version(pkg: str) -> str:
     try:
         return metadata.version(pkg)
-    except (metadata.PackageNotFoundError, OSError, ValueError):
+    except metadata.PackageNotFoundError, OSError, ValueError:
         return "unknown"
 
 
