@@ -2,7 +2,7 @@
 
 ## Set up a new package
 
-Use a Pratfall source checkout, Python 3.13 or later and Node with npm.
+Use a Pratfall source checkout, Python 3.14 or later and Node with npm.
 From the Pratfall repository root, point the setup script at the directory
 containing your package's `pyproject.toml`. It reads the static distribution
 name and three-part version. List public functions that can appear in the

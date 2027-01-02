@@ -7,17 +7,16 @@ import os
 import re
 import traceback
 from collections import deque
+from collections.abc import Iterable
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import FrameType
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from types import FrameType
-
     from .reporter import CrashReport
 
 _SCHEMA = 1
