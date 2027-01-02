@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: gojiplus/py-canon/.github/workflows/reusable-ci.yml@0ac6519aebe1c04596455a1f289954a18fcf9998 # v1
+    uses: gojiplus/py-canon/.github/workflows/reusable-ci.yml@2e358b4f5937f16d64c2ca045cd409c496de58fd # v1
     with:
       wheel-import: pratfall
       python-versions: '["3.14", "3.15"]'
