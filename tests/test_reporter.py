@@ -1,6 +1,7 @@
 import io
 import json
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 
@@ -252,3 +253,8 @@ def test_long_labels_do_not_displace_report():
         RuntimeError("failure")
     )
     assert "z" * 1000 in report.issue_url_from_body("z" * 1000)
+
+
+def test_reporter_annotations_resolve_at_runtime():
+    assert "operations" in get_type_hints(Reporter.__init__)
+    assert "fn" in get_type_hints(Reporter.guard)
