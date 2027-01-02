@@ -16,7 +16,7 @@ from .scrub import scrub
 def _safe_int(val: Any) -> int | None:
     try:
         return int(val)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -42,7 +42,7 @@ def _profile_dataframe(obj: Any, max_cols: int = 20) -> dict[str, Any]:
                     cnt_int = _safe_int(cnt)
                     if cnt_int and cnt_int > 0 and len(na_counts) < max_cols:
                         na_counts[str(col)] = cnt_int
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except AttributeError, KeyError, TypeError, ValueError:
             na_counts = {}
 
     out: dict[str, Any] = {
@@ -78,7 +78,7 @@ def _profile_ndarray(obj: Any) -> dict[str, Any]:
                 n_inf = sum(math.isinf(v) for v in vals)
             out["has_nan"] = n_nan > 0
             out["has_inf"] = n_inf > 0
-    except (AttributeError, TypeError, ValueError):
+    except AttributeError, TypeError, ValueError:
         return out
     return out
 

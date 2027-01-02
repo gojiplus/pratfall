@@ -20,6 +20,6 @@ jobs:
     uses: gojiplus/py-canon/.github/workflows/reusable-ci.yml@0ac6519aebe1c04596455a1f289954a18fcf9998 # v1
     with:
       wheel-import: pratfall
-      python-versions: '["3.13", "3.14"]'
+      python-versions: '["3.14", "3.15"]'
       coverage-floor: 80
       run-preen: true

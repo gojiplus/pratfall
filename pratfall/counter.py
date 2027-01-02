@@ -7,16 +7,17 @@ import os
 import re
 import traceback
 from collections import deque
-from collections.abc import Iterable
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from types import FrameType
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from types import FrameType
+
     from .reporter import CrashReport
 
 _SCHEMA = 1
@@ -76,7 +77,7 @@ class CrashCounter:
             return ("always" if override == "always" else "off", "environment")
         try:
             consent = json.loads(self._path().read_text(encoding="utf-8"))
-        except (OSError, ValueError, RuntimeError):
+        except OSError, ValueError, RuntimeError:
             return "off", "default"
         if consent == self._consent() and type(consent["schema"]) is int:
             return "always", "config"
@@ -103,7 +104,7 @@ class CrashCounter:
                     {"Content-Type": "application/json"},
                 )
                 return conn.getresponse().status == 204
-        except (HTTPException, OSError):
+        except HTTPException, OSError:
             return False
 
     def control(self, mode: str | None) -> dict[str, object]:

@@ -27,7 +27,7 @@ def _github_repo(url: str) -> str:
 def discover_repo(pkg: str) -> str:
     try:
         urls = metadata.metadata(pkg).get_all("Project-URL") or []
-    except (metadata.PackageNotFoundError, OSError, ValueError):
+    except metadata.PackageNotFoundError, OSError, ValueError:
         return ""
     choices: dict[str, set[str]] = {"issues": set(), "repository": set()}
     for field in urls:

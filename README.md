@@ -40,7 +40,7 @@ For unattended jobs, `MY_PKG_CRASH_REPORTING=off` blocks all sends, even one-tim
 
 ## For package developers
 
-Install Pratfall on Python 3.13 or later and declare it in your package’s dependencies.
+Install Pratfall on Python 3.14 or later and declare it in your package’s dependencies.
 
 ```bash
 pip install pratfall
